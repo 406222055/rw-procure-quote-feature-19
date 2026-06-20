@@ -46,6 +46,7 @@ type SupplierQuote struct {
 	CreatedAt      string `json:"createdAt"`
 	TotalCents     int    `json:"totalCents"`
 	IsRecommended  bool   `json:"isRecommended"`
+	IsLocked       bool   `json:"isLocked"`
 }
 
 type PurchaseOrder struct {
@@ -60,10 +61,26 @@ type PurchaseOrder struct {
 	CreatedAt            string `json:"createdAt"`
 }
 
+type FieldChange struct {
+	Field  string `json:"field"`
+	Label  string `json:"label"`
+	Before string `json:"before"`
+	After  string `json:"after"`
+}
+
+type QuoteHistoryEntry struct {
+	ID        string        `json:"id"`
+	QuoteID   string        `json:"quoteId"`
+	Operator  string        `json:"operator"`
+	Changes   []FieldChange `json:"changes"`
+	ChangedAt string        `json:"changedAt"`
+}
+
 type StoreData struct {
-	Requests []PurchaseRequest `json:"requests"`
-	Quotes   []SupplierQuote   `json:"quotes"`
-	Orders   []PurchaseOrder   `json:"orders"`
+	Requests []PurchaseRequest   `json:"requests"`
+	Quotes   []SupplierQuote     `json:"quotes"`
+	Orders   []PurchaseOrder     `json:"orders"`
+	History  []QuoteHistoryEntry `json:"history"`
 }
 
 type App struct {
@@ -82,6 +99,7 @@ func main() {
 	mux.HandleFunc("/api/overview", app.handleOverview)
 	mux.HandleFunc("/api/requests", app.handleRequests)
 	mux.HandleFunc("/api/requests/", app.handleRequestActions)
+	mux.HandleFunc("/api/quotes/", app.handleQuoteActions)
 	mux.Handle("/", http.FileServer(http.Dir(filepath.Join("..", "frontend"))))
 
 	log.Printf("procurement quote service listening on http://%s", listenAddr)
@@ -194,6 +212,191 @@ func (a *App) handleRequestActions(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (a *App) handleQuoteActions(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimPrefix(r.URL.Path, "/api/quotes/")
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	if len(parts) < 1 {
+		writeError(w, http.StatusNotFound, "route not found")
+		return
+	}
+	quoteID := parts[0]
+	if len(parts) == 1 {
+		if r.Method == http.MethodPut {
+			a.updateQuote(w, r, quoteID)
+			return
+		}
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if len(parts) == 2 && parts[1] == "history" {
+		if r.Method == http.MethodGet {
+			a.getQuoteHistory(w, r, quoteID)
+			return
+		}
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	writeError(w, http.StatusNotFound, "route not found")
+}
+
+func (a *App) updateQuote(w http.ResponseWriter, r *http.Request, quoteID string) {
+	var input struct {
+		UnitPriceCents *int    `json:"unitPriceCents"`
+		FreightCents   *int    `json:"freightCents"`
+		LeadDays       *int    `json:"leadDays"`
+		PaymentTerms   *string `json:"paymentTerms"`
+		ValidUntil     *string `json:"validUntil"`
+		Remark         *string `json:"remark"`
+		Operator       string  `json:"operator"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json body")
+		return
+	}
+	if strings.TrimSpace(input.Operator) == "" {
+		writeError(w, http.StatusBadRequest, "operator is required")
+		return
+	}
+
+	a.mu.Lock()
+	quote := a.findQuoteLocked(quoteID)
+	if quote == nil {
+		a.mu.Unlock()
+		writeError(w, http.StatusNotFound, "quote not found")
+		return
+	}
+	if a.findOrderByQuoteLocked(quoteID) != nil {
+		a.mu.Unlock()
+		writeError(w, http.StatusConflict, "报价已关联采购订单，禁止编辑")
+		return
+	}
+
+	var changes []FieldChange
+	if input.UnitPriceCents != nil && *input.UnitPriceCents != quote.UnitPriceCents {
+		if *input.UnitPriceCents <= 0 {
+			a.mu.Unlock()
+			writeError(w, http.StatusBadRequest, "unitPriceCents must be greater than 0")
+			return
+		}
+		changes = append(changes, FieldChange{
+			Field:  "unitPriceCents",
+			Label:  "单价(分)",
+			Before: fmt.Sprintf("%d", quote.UnitPriceCents),
+			After:  fmt.Sprintf("%d", *input.UnitPriceCents),
+		})
+		quote.UnitPriceCents = *input.UnitPriceCents
+	}
+	if input.FreightCents != nil && *input.FreightCents != quote.FreightCents {
+		if *input.FreightCents < 0 {
+			a.mu.Unlock()
+			writeError(w, http.StatusBadRequest, "freightCents must be non-negative")
+			return
+		}
+		changes = append(changes, FieldChange{
+			Field:  "freightCents",
+			Label:  "运费(分)",
+			Before: fmt.Sprintf("%d", quote.FreightCents),
+			After:  fmt.Sprintf("%d", *input.FreightCents),
+		})
+		quote.FreightCents = *input.FreightCents
+	}
+	if input.LeadDays != nil && *input.LeadDays != quote.LeadDays {
+		if *input.LeadDays <= 0 {
+			a.mu.Unlock()
+			writeError(w, http.StatusBadRequest, "leadDays must be greater than 0")
+			return
+		}
+		changes = append(changes, FieldChange{
+			Field:  "leadDays",
+			Label:  "交期天数",
+			Before: fmt.Sprintf("%d", quote.LeadDays),
+			After:  fmt.Sprintf("%d", *input.LeadDays),
+		})
+		quote.LeadDays = *input.LeadDays
+	}
+	if input.PaymentTerms != nil && strings.TrimSpace(*input.PaymentTerms) != quote.PaymentTerms {
+		if strings.TrimSpace(*input.PaymentTerms) == "" {
+			a.mu.Unlock()
+			writeError(w, http.StatusBadRequest, "paymentTerms is required")
+			return
+		}
+		changes = append(changes, FieldChange{
+			Field:  "paymentTerms",
+			Label:  "付款条件",
+			Before: quote.PaymentTerms,
+			After:  *input.PaymentTerms,
+		})
+		quote.PaymentTerms = *input.PaymentTerms
+	}
+	if input.ValidUntil != nil && *input.ValidUntil != quote.ValidUntil {
+		if strings.TrimSpace(*input.ValidUntil) == "" {
+			a.mu.Unlock()
+			writeError(w, http.StatusBadRequest, "validUntil is required")
+			return
+		}
+		changes = append(changes, FieldChange{
+			Field:  "validUntil",
+			Label:  "有效期",
+			Before: quote.ValidUntil,
+			After:  *input.ValidUntil,
+		})
+		quote.ValidUntil = *input.ValidUntil
+	}
+	if input.Remark != nil && *input.Remark != quote.Remark {
+		changes = append(changes, FieldChange{
+			Field:  "remark",
+			Label:  "备注",
+			Before: quote.Remark,
+			After:  *input.Remark,
+		})
+		quote.Remark = *input.Remark
+	}
+
+	if len(changes) == 0 {
+		result := a.snapshotLocked()
+		a.mu.Unlock()
+		writeJSON(w, http.StatusOK, result)
+		return
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	entry := QuoteHistoryEntry{
+		ID:        "hist-" + randomID(),
+		QuoteID:   quoteID,
+		Operator:  strings.TrimSpace(input.Operator),
+		Changes:   changes,
+		ChangedAt: now,
+	}
+	a.data.History = append(a.data.History, entry)
+	err := a.saveLocked()
+	result := a.snapshotLocked()
+	a.mu.Unlock()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to persist quote update")
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (a *App) getQuoteHistory(w http.ResponseWriter, r *http.Request, quoteID string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.findQuoteLocked(quoteID) == nil {
+		writeError(w, http.StatusNotFound, "quote not found")
+		return
+	}
+	var entries []QuoteHistoryEntry
+	for i := len(a.data.History) - 1; i >= 0; i-- {
+		if a.data.History[i].QuoteID == quoteID {
+			entries = append(entries, a.data.History[i])
+		}
+	}
+	if entries == nil {
+		entries = []QuoteHistoryEntry{}
+	}
+	writeJSON(w, http.StatusOK, entries)
+}
+
 func (a *App) createQuote(w http.ResponseWriter, r *http.Request, requestID string) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -303,6 +506,7 @@ func (a *App) snapshotLocked() StoreData {
 		Requests: append([]PurchaseRequest(nil), a.data.Requests...),
 		Quotes:   append([]SupplierQuote(nil), a.data.Quotes...),
 		Orders:   append([]PurchaseOrder(nil), a.data.Orders...),
+		History:  append([]QuoteHistoryEntry(nil), a.data.History...),
 	}
 	sort.Slice(result.Requests, func(i, j int) bool {
 		return result.Requests[i].CreatedAt > result.Requests[j].CreatedAt
@@ -326,6 +530,7 @@ func (a *App) snapshotLocked() StoreData {
 		quantity := quantityByRequest[result.Quotes[i].RequestID]
 		result.Quotes[i].TotalCents = result.Quotes[i].UnitPriceCents*quantity + result.Quotes[i].FreightCents
 		result.Quotes[i].IsRecommended = bestByRequest[result.Quotes[i].RequestID] == result.Quotes[i].ID
+		result.Quotes[i].IsLocked = a.findOrderByQuoteLocked(result.Quotes[i].ID) != nil
 	}
 	sort.Slice(result.Quotes, func(i, j int) bool {
 		if result.Quotes[i].RequestID == result.Quotes[j].RequestID {
@@ -360,6 +565,15 @@ func (a *App) findQuoteLocked(id string) *SupplierQuote {
 func (a *App) findOrderByRequestLocked(requestID string) *PurchaseOrder {
 	for i := range a.data.Orders {
 		if a.data.Orders[i].RequestID == requestID {
+			return &a.data.Orders[i]
+		}
+	}
+	return nil
+}
+
+func (a *App) findOrderByQuoteLocked(quoteID string) *PurchaseOrder {
+	for i := range a.data.Orders {
+		if a.data.Orders[i].QuoteID == quoteID {
 			return &a.data.Orders[i]
 		}
 	}
@@ -471,7 +685,7 @@ func withCORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
-		w.Header().Set("Access-Control-Allow-Methods", "GET,POST,OPTIONS")
+		w.Header().Set("Access-Control-Allow-Methods", "GET,POST,PUT,OPTIONS")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return

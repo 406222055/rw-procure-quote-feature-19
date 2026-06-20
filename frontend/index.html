@@ -78,6 +78,37 @@
     </main>
 
     <div class="toast" id="toast"></div>
+
+    <div class="modal-overlay" id="edit-modal">
+      <div class="modal">
+        <div class="modal-title">
+          <h3>编辑报价</h3>
+          <button class="ghost-button modal-close" id="edit-modal-close">&times;</button>
+        </div>
+        <form id="edit-quote-form" class="form-grid">
+          <input type="hidden" name="quoteId" id="edit-quoteId" />
+          <label>操作人<input name="operator" id="edit-operator" required placeholder="请输入您的姓名" /></label>
+          <label>单价<input name="unitPrice" type="number" min="0.01" step="0.01" id="edit-unitPrice" required /></label>
+          <label>运费<input name="freight" type="number" min="0" step="0.01" id="edit-freight" required /></label>
+          <label>交期天数<input name="leadDays" type="number" min="1" id="edit-leadDays" required /></label>
+          <label>付款条件<input name="paymentTerms" id="edit-paymentTerms" required /></label>
+          <label>有效期<input name="validUntil" type="date" id="edit-validUntil" required /></label>
+          <label class="full">报价备注<textarea name="remark" id="edit-remark"></textarea></label>
+          <button class="primary-button" type="submit">保存修改</button>
+        </form>
+      </div>
+    </div>
+
+    <div class="history-overlay" id="history-overlay">
+      <div class="history-sidebar">
+        <div class="modal-title">
+          <h3>报价修改历史</h3>
+          <button class="ghost-button modal-close" id="history-close">&times;</button>
+        </div>
+        <div id="history-list" class="history-list"></div>
+      </div>
+    </div>
+
     <script src="./app.js"></script>
   </body>
 </html>

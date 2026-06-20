@@ -9,22 +9,9 @@
       "requiredDate": "2026-07-15",
       "requester": "Ops Team",
       "note": "Rugged tablets for warehouse receiving stations.",
-      "status": "quoting",
-      "createdAt": "2026-06-20T04:13:53Z",
-      "updatedAt": "2026-06-20T04:13:53Z"
-    },
-    {
-      "id": "req-1c2d6942d8a6",
-      "itemName": "Safety Gloves",
-      "quantity": 40,
-      "unit": "boxes",
-      "budgetCents": 120000,
-      "requiredDate": "2026-07-20",
-      "requester": "QA Team",
-      "note": "Cut resistant gloves for inspection line.",
       "status": "ordered",
-      "createdAt": "2026-06-20T06:20:01Z",
-      "updatedAt": "2026-06-20T06:20:01Z"
+      "createdAt": "2026-06-20T06:19:06Z",
+      "updatedAt": "2026-06-20T08:55:49Z"
     }
   ],
   "quotes": [
@@ -32,15 +19,16 @@
       "id": "quote-seed-001",
       "requestId": "req-seed-001",
       "supplierName": "Northwind Supply",
-      "unitPriceCents": 37200,
-      "freightCents": 3500,
+      "unitPriceCents": 35000,
+      "freightCents": 4000,
       "leadDays": 9,
       "paymentTerms": "Net 30",
       "validUntil": "2026-07-01",
       "remark": "Includes standard warranty.",
-      "createdAt": "2026-06-20T04:43:53Z",
+      "createdAt": "2026-06-20T06:49:06Z",
       "totalCents": 0,
-      "isRecommended": false
+      "isRecommended": false,
+      "isLocked": false
     },
     {
       "id": "quote-seed-002",
@@ -52,36 +40,45 @@
       "paymentTerms": "50% deposit",
       "validUntil": "2026-07-03",
       "remark": "Lowest unit price but slower delivery.",
-      "createdAt": "2026-06-20T04:53:53Z",
+      "createdAt": "2026-06-20T06:59:06Z",
       "totalCents": 0,
-      "isRecommended": false
-    },
-    {
-      "id": "quote-b05518f7be0c",
-      "requestId": "req-1c2d6942d8a6",
-      "supplierName": "Metro Industrial",
-      "unitPriceCents": 2600,
-      "freightCents": 9000,
-      "leadDays": 6,
-      "paymentTerms": "Net 30",
-      "validUntil": "2026-07-05",
-      "remark": "Fastest delivery.",
-      "createdAt": "2026-06-20T06:20:01Z",
-      "totalCents": 0,
-      "isRecommended": false
+      "isRecommended": false,
+      "isLocked": false
     }
   ],
   "orders": [
     {
-      "id": "po-b8a047d1307a",
+      "id": "po-c0438e2ea4db",
       "orderNo": "PO-20260620-001",
-      "requestId": "req-1c2d6942d8a6",
-      "quoteId": "quote-b05518f7be0c",
-      "supplierName": "Metro Industrial",
-      "totalCents": 113000,
-      "expectedDeliveryDate": "2026-06-26",
+      "requestId": "req-seed-001",
+      "quoteId": "quote-seed-002",
+      "supplierName": "Apex Devices",
+      "totalCents": 881200,
+      "expectedDeliveryDate": "2026-07-02",
       "status": "created",
-      "createdAt": "2026-06-20T06:20:01Z"
+      "createdAt": "2026-06-20T08:55:49Z"
+    }
+  ],
+  "history": [
+    {
+      "id": "hist-833986ae0692",
+      "quoteId": "quote-seed-001",
+      "operator": "??",
+      "changes": [
+        {
+          "field": "unitPriceCents",
+          "label": "单价(分)",
+          "before": "37200",
+          "after": "35000"
+        },
+        {
+          "field": "freightCents",
+          "label": "运费(分)",
+          "before": "3500",
+          "after": "4000"
+        }
+      ],
+      "changedAt": "2026-06-20T08:55:23Z"
     }
   ]
 }

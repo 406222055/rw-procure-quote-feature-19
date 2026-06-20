@@ -2,6 +2,7 @@ const state = {
   requests: [],
   quotes: [],
   orders: [],
+  history: [],
 };
 
 const money = new Intl.NumberFormat('zh-CN', {
@@ -31,6 +32,15 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#refresh-btn').addEventListener('click', loadOverview);
   $('#request-form').addEventListener('submit', createRequest);
   $('#quote-form').addEventListener('submit', createQuote);
+  $('#edit-quote-form').addEventListener('submit', submitEditQuote);
+  $('#edit-modal-close').addEventListener('click', closeEditModal);
+  $('#edit-modal').addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) closeEditModal();
+  });
+  $('#history-close').addEventListener('click', closeHistory);
+  $('#history-overlay').addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) closeHistory();
+  });
   loadOverview();
 });
 
@@ -111,6 +121,7 @@ function applyState(data) {
   state.requests = data.requests || [];
   state.quotes = data.quotes || [];
   state.orders = data.orders || [];
+  state.history = data.history || [];
   renderMetrics();
   renderSelects();
   renderRequests();
@@ -149,6 +160,16 @@ function renderRequests() {
   document.querySelectorAll('[data-order]').forEach((button) => {
     button.addEventListener('click', () => {
       createOrder(button.dataset.requestId, button.dataset.quoteId).catch((error) => toast(error.message));
+    });
+  });
+  document.querySelectorAll('[data-edit-quote]').forEach((button) => {
+    button.addEventListener('click', () => {
+      openEditModal(button.dataset.editQuote);
+    });
+  });
+  document.querySelectorAll('[data-history-quote]').forEach((button) => {
+    button.addEventListener('click', () => {
+      openHistory(button.dataset.historyQuote);
     });
   });
 }
@@ -194,7 +215,10 @@ function renderQuoteTable(request, quotes, order) {
         </tr>
       </thead>
       <tbody>
-        ${quotes.map((quote) => `
+        ${quotes.map((quote) => {
+          const locked = quote.isLocked || (order && order.quoteId === quote.id);
+          const hasHistory = state.history.some((h) => h.quoteId === quote.id);
+          return `
           <tr>
             <td>${escapeHTML(quote.supplierName)} ${quote.isRecommended ? '<span class="badge done">推荐</span>' : ''}</td>
             <td>${formatCents(quote.unitPriceCents)}</td>
@@ -202,13 +226,19 @@ function renderQuoteTable(request, quotes, order) {
             <td><strong>${formatCents(quote.totalCents)}</strong></td>
             <td>${quote.leadDays} 天</td>
             <td>${escapeHTML(quote.paymentTerms)}</td>
-            <td>
+            <td class="action-cell">
+              <button class="edit-button" data-edit-quote="${quote.id}" ${locked ? 'disabled title="报价已关联订单，禁止编辑"' : ''}>
+                ${locked ? '已锁定' : '编辑'}
+              </button>
+              <button class="history-button" data-history-quote="${quote.id}" ${!hasHistory ? 'disabled' : ''}>
+                历史
+              </button>
               <button class="order-button" data-order data-request-id="${request.id}" data-quote-id="${quote.id}" ${order ? 'disabled' : ''}>
-                ${order ? '已下单' : '生成订单'}
+                ${order ? '已下单' : '下单'}
               </button>
             </td>
-          </tr>
-        `).join('')}
+          </tr>`;
+        }).join('')}
       </tbody>
     </table>
   `;
@@ -228,6 +258,104 @@ function toast(message) {
   el.classList.add('show');
   clearTimeout(toast.timer);
   toast.timer = setTimeout(() => el.classList.remove('show'), 1800);
+}
+
+function openEditModal(quoteId) {
+  const quote = state.quotes.find((q) => q.id === quoteId);
+  if (!quote) return;
+  $('#edit-quoteId').value = quote.id;
+  $('#edit-unitPrice').value = (quote.unitPriceCents / 100).toFixed(2);
+  $('#edit-freight').value = (quote.freightCents / 100).toFixed(2);
+  $('#edit-leadDays').value = quote.leadDays;
+  $('#edit-paymentTerms').value = quote.paymentTerms;
+  $('#edit-validUntil').value = quote.validUntil;
+  $('#edit-remark').value = quote.remark;
+  $('#edit-operator').value = '';
+  $('#edit-modal').classList.add('show');
+}
+
+function closeEditModal() {
+  $('#edit-modal').classList.remove('show');
+}
+
+async function submitEditQuote(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const quoteId = form.quoteId.value;
+  const payload = {
+    unitPriceCents: toCents(form.unitPrice.value),
+    freightCents: toCents(form.freight.value),
+    leadDays: Number(form.leadDays.value),
+    paymentTerms: form.paymentTerms.value.trim(),
+    validUntil: form.validUntil.value,
+    remark: form.remark.value.trim(),
+    operator: form.operator.value.trim(),
+  };
+  try {
+    const data = await api(`/api/quotes/${quoteId}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+    applyState(data);
+    closeEditModal();
+    toast('报价修改已保存');
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function openHistory(quoteId) {
+  try {
+    const entries = await api(`/api/quotes/${quoteId}/history`);
+    renderHistory(quoteId, entries);
+    $('#history-overlay').classList.add('show');
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+function closeHistory() {
+  $('#history-overlay').classList.remove('show');
+}
+
+function renderHistory(quoteId, entries) {
+  const quote = state.quotes.find((q) => q.id === quoteId);
+  const supplierName = quote ? quote.supplierName : '';
+  if (!entries.length) {
+    $('#history-list').innerHTML = `<div class="empty">该报价暂无修改历史记录。</div>`;
+    return;
+  }
+  $('#history-list').innerHTML = entries.map((entry) => `
+    <div class="history-entry">
+      <div class="history-entry-head">
+        <span class="history-operator">${escapeHTML(entry.operator)}</span>
+        <span class="history-time">${formatTime(entry.changedAt)}</span>
+      </div>
+      <div class="history-changes">
+        ${entry.changes.map((c) => `
+          <div class="history-change">
+            <span class="change-field">${escapeHTML(c.label)}</span>
+            <span class="change-before">${formatFieldValue(c.field, c.before)}</span>
+            <span class="change-arrow">&rarr;</span>
+            <span class="change-after">${formatFieldValue(c.field, c.after)}</span>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  `).join('');
+}
+
+function formatFieldValue(field, value) {
+  if (field === 'unitPriceCents' || field === 'freightCents') {
+    return formatCents(Number(value));
+  }
+  return escapeHTML(value);
+}
+
+function formatTime(iso) {
+  const d = new Date(iso);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 function escapeHTML(value) {
